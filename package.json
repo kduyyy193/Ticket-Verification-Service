@@ -1,0 +1,21 @@
+{
+  "name": "ticket-verify",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "app",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,app -c blue,green \"npm run dev -w server\" \"npm run dev -w app\"",
+    "build": "npm run build -w server && npm run build -w app",
+    "migrate": "npm run migrate -w server",
+    "seed": "npm run seed -w server",
+    "test": "npm test -w server",
+    "lint": "npm run lint -w server && npm run lint -w app",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w app"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
