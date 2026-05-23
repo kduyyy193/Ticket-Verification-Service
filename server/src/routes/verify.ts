@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
+import { JWT_SECRET } from '../auth';
 import { verifyTicket } from '../services/tickets';
 
 const router = Router();
@@ -10,28 +11,19 @@ router.get('/api/verify', async (req, res) => {
     return res.status(400).json({ valid: false, reason: 'missing_token' });
   }
 
-  // validates token signature and expiry
-  const decoded: any = jwt.decode(token);
-  if (!decoded || typeof decoded !== 'object') {
+  let decoded: jwt.JwtPayload;
+  try {
+    decoded = jwt.verify(token, JWT_SECRET) as jwt.JwtPayload;
+  } catch {
+    return res.status(400).json({ valid: false, reason: 'invalid_token' });
+  }
+
+  if (!decoded.ticketId || !decoded.eventId) {
     return res.status(400).json({ valid: false, reason: 'malformed_token' });
   }
-  const now = Date.now() / 1000;
-  if (decoded.exp && decoded.exp < now) {
-    return res.status(400).json({ valid: false, reason: 'expired' });
-  }
 
-  try {
-    const result = await verifyTicket(decoded.ticketId, token);
-    return res.json(result);
-  } catch (e) {
-    throw e;
-  }
+  const result = await verifyTicket(String(decoded.ticketId), token);
+  return res.json(result);
 });
-
-export function legacyVerify(token: string): { valid: boolean } {
-  const decoded: any = jwt.decode(token);
-  if (!decoded) return { valid: false };
-  return { valid: true };
-}
 
 export default router;

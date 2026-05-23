@@ -5,6 +5,7 @@ import {
   issueTicket,
   revokeTicket,
   getTicketById,
+  findTicketByExternalOrderId,
 } from '../services/tickets';
 
 const router = Router();
@@ -37,6 +38,10 @@ router.post('/api/webhooks/payment', async (req, res) => {
   const { externalOrderId, eventId, buyerEmail, amount } = req.body;
   if (!externalOrderId || !eventId || !buyerEmail || typeof amount !== 'number') {
     return res.status(400).json({ error: 'missing_fields' });
+  }
+  const existing = await findTicketByExternalOrderId(externalOrderId);
+  if (existing) {
+    return res.status(200).json({ ticket: existing });
   }
   const ticket = await issueTicket({ eventId, buyerEmail, amount, externalOrderId });
   res.status(201).json({ ticket });

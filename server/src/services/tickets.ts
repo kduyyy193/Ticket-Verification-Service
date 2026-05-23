@@ -44,6 +44,16 @@ export async function getTicketById(id: string): Promise<TicketRow | null> {
   return ticketRepoFindById(id);
 }
 
+export async function findTicketByExternalOrderId(
+  externalOrderId: string
+): Promise<TicketRow | null> {
+  const result = await pool.query(
+    `SELECT * FROM tickets WHERE external_order_id = $1`,
+    [externalOrderId]
+  );
+  return result.rows[0] || null;
+}
+
 async function ticketRepoFindById(id: string): Promise<TicketRow | null> {
   const result = await pool.query(`SELECT * FROM tickets WHERE id = $1`, [id]);
   return result.rows[0] || null;
@@ -87,13 +97,21 @@ export async function revokeTicket(id: string): Promise<TicketRow | null> {
     `UPDATE tickets SET status = 'revoked' WHERE id = $1 RETURNING *`,
     [id]
   );
-  return result.rows[0] || null;
+  const row = result.rows[0] || null;
+  if (row?.token) {
+    await cache.del(`verify:${row.token}`);
+  }
+  return row;
 }
 
 export interface VerifyResult {
   valid: boolean;
   reason?: string;
   ticket?: { id: string; eventId: string; buyerEmail: string };
+}
+
+async function cacheNegativeResult(cacheKey: string, result: VerifyResult): Promise<void> {
+  await cache.set(cacheKey, JSON.stringify(result), 3600);
 }
 
 export async function verifyTicket(ticketId: string, token: string): Promise<VerifyResult> {
@@ -103,44 +121,45 @@ export async function verifyTicket(ticketId: string, token: string): Promise<Ver
     return JSON.parse(cached);
   }
 
+  const updated = await pool.query(
+    `UPDATE tickets SET status = 'used'
+     WHERE id = $1 AND token = $2 AND status = 'active'
+     RETURNING id, event_id, buyer_email`,
+    [ticketId, token]
+  );
+
+  if (updated.rows[0]) {
+    const row = updated.rows[0];
+    return {
+      valid: true,
+      ticket: {
+        id: row.id,
+        eventId: row.event_id,
+        buyerEmail: row.buyer_email,
+      },
+    };
+  }
+
   const lookup = await pool.query(
-    `SELECT * FROM tickets WHERE id = $1`,
-    [ticketId]
+    `SELECT status FROM tickets WHERE id = $1 AND token = $2`,
+    [ticketId, token]
   );
   const row = lookup.rows[0];
 
   if (!row) {
     const result: VerifyResult = { valid: false, reason: 'unknown_token' };
-    await cache.set(cacheKey, JSON.stringify(result), 3600);
+    await cacheNegativeResult(cacheKey, result);
     return result;
   }
 
   if (row.status === 'revoked') {
     const result: VerifyResult = { valid: false, reason: 'revoked' };
-    await cache.set(cacheKey, JSON.stringify(result), 3600);
+    await cacheNegativeResult(cacheKey, result);
     return result;
   }
 
-  if (row.status === 'used') {
-    const result: VerifyResult = { valid: false, reason: 'already_used' };
-    await cache.set(cacheKey, JSON.stringify(result), 3600);
-    return result;
-  }
-
-  await pool.query(
-    `UPDATE tickets SET status = 'used' WHERE id = $1`,
-    [row.id]
-  );
-
-  const result: VerifyResult = {
-    valid: true,
-    ticket: {
-      id: row.id,
-      eventId: row.event_id,
-      buyerEmail: row.buyer_email,
-    },
-  };
-  await cache.set(cacheKey, JSON.stringify(result), 3600);
+  const result: VerifyResult = { valid: false, reason: 'already_used' };
+  await cacheNegativeResult(cacheKey, result);
   return result;
 }
 
